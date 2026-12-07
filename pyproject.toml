@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "freemodeler"
+version = "0.1.0"
+description = "Free, open-source UML modeler (sequence and class diagrams) that reads and writes .mdj files"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = ["PySide6>=6.5"]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.gui-scripts]
+freemodeler = "freemodeler.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["freemodeler*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
