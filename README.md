@@ -16,13 +16,13 @@
 
 ## 설치
 
-| OS | 설치 |
-|---|---|
-| Ubuntu / Debian | `sudo apt install ./FreeModeler_0.1.0_amd64.deb` |
-| Fedora / RHEL 계열 | `sudo dnf install ./FreeModeler-0.1.0-1.x86_64.rpm` |
-| Windows, macOS | 준비 중 (CI 빌드와 코드 서명 필요) |
+설치 파일은 저장소에 없습니다(빌드 결과물). 먼저 아래 "개발"의 준비를 마친 뒤 `npm install && npx tauri build --bundles deb rpm`으로 만들면 `src-tauri/target/release/bundle/`에 생깁니다.
 
-설치본은 `npm run build`로 만들면 `src-tauri/target/release/bundle/`에 생깁니다.
+| OS | 설치 (저장소 최상위에서 실행) |
+|---|---|
+| Ubuntu / Debian | `sudo apt install ./src-tauri/target/release/bundle/deb/FreeModeler_0.1.0_amd64.deb` |
+| Fedora / RHEL 계열 | `sudo dnf install ./src-tauri/target/release/bundle/rpm/FreeModeler-0.1.0-1.x86_64.rpm` |
+| Windows, macOS | 아직 없음 (해당 OS에서 `npm run build`, 배포용은 CI 빌드와 코드 서명 필요) |
 
 ## 사용법
 
