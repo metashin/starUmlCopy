@@ -26,13 +26,14 @@ from . import uml
 from .core import Element, ModelError, Project, Ref
 
 MESSAGE_SORTS = {
-    "synchCall": "동기 호출",
-    "asynchCall": "비동기 호출",
-    "asynchSignal": "비동기 신호",
-    "reply": "응답",
-    "createMessage": "생성",
-    "deleteMessage": "삭제",
+    "synchCall": "Call (동기 호출)",
+    "asynchCall": "Async Call (비동기 호출)",
+    "asynchSignal": "Send (신호 보내기)",
+    "reply": "Return (반환)",
+    "createMessage": "Create (생성)",
+    "deleteMessage": "Destroy (소멸)",
 }
+NEW_OPERATION = "__new__"  # property-panel choice: add the message as an operation of the receiver
 OPERATORS = ("alt", "opt", "loop", "par", "break", "critical", "neg", "assert", "strict", "seq", "ignore", "consider")
 
 LIFELINE_TOP = 40
@@ -79,6 +80,31 @@ def activation_of(project: Project, message_view: Element) -> Element | None:
 def shows_activation(project: Project, message_view: Element) -> bool:
     act = activation_of(project, message_view)
     return act is not None and act.get("visible", True) is not False and _num(act.get("height")) > 0
+
+
+def lifeline_classifier(project: Project, lifeline: Element | None) -> Element | None:
+    """The class/interface a lifeline is typed by (through its role attribute)."""
+    if lifeline is None:
+        return None
+    role = project.deref(lifeline.get("represent"))
+    target = project.deref(role.get("type")) if isinstance(role, Element) else None
+    return target if isinstance(target, Element) and target.type in uml.CLASSIFIER_TYPES else None
+
+
+def receiver_classifier(project: Project, message: Element) -> Element | None:
+    target = project.deref(message.get("target"))
+    return lifeline_classifier(project, target if isinstance(target, Element) else None)
+
+
+def available_operations(project: Project, message: Element) -> list[tuple[Element, Element]]:
+    """Operations the receiver can be called with: (operation, owning classifier), inherited ones included."""
+    classifier = receiver_classifier(project, message)
+    return uml.all_members(project, classifier, "operations") if classifier is not None else []
+
+
+def signature_of(project: Project, message: Element) -> Element | None:
+    op = project.deref(message.get("signature"))
+    return op if isinstance(op, Element) and op.type == "UMLOperation" else None
 
 
 def center_x(view: Element) -> float:
@@ -158,16 +184,25 @@ def _lifeline_view(lifeline: Element, x: int, y: int) -> Element:
     return view
 
 
-def create_lifeline(project: Project, diagram: Element, x: float, y: float | None = None) -> tuple[Element, Element]:
+def create_lifeline(
+    project: Project,
+    diagram: Element,
+    x: float,
+    y: float | None = None,
+    classifier: Element | None = None,
+) -> tuple[Element, Element]:
+    """A new lifeline; with ``classifier`` it is an anonymous instance of it (``: Order``)."""
     interaction = interaction_of(diagram)
     if y is None:
         tops = [_num(v.get("top")) for v in diagram.get("ownedViews") or [] if v.type == "UMLSeqLifelineView"]
         y = min(tops) if tops else LIFELINE_TOP
-    name = uml.unique_name(interaction, "Lifeline")
+    name = "" if classifier is not None else uml.unique_name(interaction, "Lifeline")
     lifeline = Element("UMLLifeline", props={"name": name})
     collaboration = interaction.parent
     if collaboration is not None and collaboration.type == "UMLCollaboration":
         role = collaboration.append("attributes", Element("UMLAttribute", props={"name": name}))
+        if classifier is not None:
+            role.set("type", Ref(classifier.id))
         lifeline.set("represent", Ref(role.id))
     lifeline.set("isMultiInstance", False)
     interaction.append("participants", lifeline)
@@ -310,6 +345,7 @@ def relayout(project: Project, diagram: Element) -> None:
     lifelines = [v for v in views if v.type == "UMLSeqLifelineView"]
     bottom = 0.0
     order: dict[str, float] = {}
+    destroyed: dict[str, float] = {}  # lifeline view id -> y of the first destroy message
 
     for view in views:
         if view.type != "UMLSeqMessageView":
@@ -337,6 +373,8 @@ def relayout(project: Project, diagram: Element) -> None:
         bottom = max(bottom, extent)
         if message is not None:
             order[message.id] = y
+        if sort == "deleteMessage" and head is not tail:
+            destroyed[head.id] = min(y, destroyed.get(head.id, y))
 
     interaction = diagram.parent
     if order and interaction is not None and isinstance(interaction.get("messages"), list):
@@ -353,7 +391,8 @@ def relayout(project: Project, diagram: Element) -> None:
             part.set("left", round(center_x(view)))
             part.set("top", round(header_bottom(view)))
             part.set("width", 1)
-            part.set("height", round(line_bottom - header_bottom(view)))
+            end = destroyed.get(view.id, line_bottom)
+            part.set("height", round(max(end, header_bottom(view) + MESSAGE_GAP) - header_bottom(view)))
 
 
 def diagram_bottom(project: Project, diagram: Element) -> float:
@@ -385,11 +424,14 @@ def set_message_y(project: Project, diagram: Element, view: Element, y: float) -
 # ---------------------------------------------------------------- editing
 
 
-def message_label(message: Element) -> str:
-    sort = message.get("messageSort", "synchCall")
-    text = message.name
-    if sort != "reply":
-        text += f"({message.get('arguments') or ''})"
+def message_label(project: Project, message: Element) -> str:
+    """``target = name(arguments)``; a message that calls an operation always shows
+    parentheses, and takes the operation's current name."""
+    op = signature_of(project, message)
+    text = op.name if op is not None else message.name
+    arguments = message.get("arguments")
+    if arguments or op is not None:
+        text += f"({arguments or ''})"
     target = message.get("assignmentTarget")
     if target:
         text = f"{target} = {text}"
@@ -415,6 +457,122 @@ def lifeline_type(project: Project, lifeline: Element) -> str:
     return type_text(project, role.get("type"))
 
 
+def _apply_signature(project: Project, message: Element, values: dict[str, Any], choice: str | None) -> None:
+    """Link a message to the operation it calls (``signature``).
+
+    ``choice`` is an operation id, "" for none, NEW_OPERATION to add the message
+    to the receiver's class as a new operation, or None (not edited). When only the
+    name is edited, the message follows an operation of that name if there is one."""
+    current = signature_of(project, message)
+    name = values.get("name", message.name).strip()
+    options = available_operations(project, message)
+
+    if choice == NEW_OPERATION:
+        classifier = receiver_classifier(project, message)
+        if classifier is None:
+            raise ModelError("받는 생명선에 타입(클래스나 인터페이스)을 먼저 지정해 주세요.")
+        if not name:
+            raise ModelError("오퍼레이션으로 추가하려면 메시지 이름이 있어야 합니다.")
+        op = next((o for o, _ in options if o.name == name), None)
+        if op is None:
+            op = uml.add_member(project, classifier, "UMLOperation", name)
+        message.set("signature", Ref(op.id))
+        values["name"] = op.name
+        return
+    if choice is not None and choice != (current.id if current is not None else ""):
+        if not choice:
+            message.props.pop("signature", None)
+            return
+        op = project.get(choice)
+        if op is None or op.type != "UMLOperation":
+            raise ModelError("선택한 오퍼레이션을 찾을 수 없습니다.")
+        message.set("signature", Ref(op.id))
+        values["name"] = op.name
+        return
+    if current is not None and name == current.name:
+        return
+    if current is None and name == message.name:
+        return  # nothing about the call changed
+    matches = [o for o, _ in options if o.name == name]
+    if len(matches) == 1:
+        message.set("signature", Ref(matches[0].id))
+    elif current is not None:
+        message.props.pop("signature", None)
+
+
+# Messages that call something on the receiver (and so can be its operations).
+CALL_SORTS = ("synchCall", "asynchCall", "asynchSignal")
+
+
+def lifeline_type_is_text(project: Project, lifeline: Element) -> bool:
+    """True when the lifeline's type is only a name, not a class/interface in the model."""
+    return bool(lifeline_type(project, lifeline)) and lifeline_classifier(project, lifeline) is None
+
+
+def make_lifeline_classifier(project: Project, lifeline: Element, type_: str = "UMLClass") -> Element:
+    """Give a lifeline a real classifier: the one named like its type text, or a new
+    class/interface of that name (the lifeline's name when it has no type)."""
+    if type_ not in ("UMLClass", "UMLInterface"):
+        raise ModelError("생명선 타입은 클래스나 인터페이스로만 만들 수 있습니다.")
+    existing = lifeline_classifier(project, lifeline)
+    if existing is not None:
+        return existing
+    name = lifeline_type(project, lifeline).strip() or lifeline.name.strip()
+    if not name:
+        raise ModelError("생명선에 이름이나 타입이 있어야 클래스를 만들 수 있습니다.")
+    classifier = uml.find_classifier(project, name)
+    if classifier is None:
+        namespace = uml.namespace_of(lifeline) or next(project.elements("UMLModel"), project.root)
+        classifier = namespace.append("ownedElements", Element(type_, props={"name": name}))
+        project.reindex()
+    role = project.deref(lifeline.get("represent"))
+    if not isinstance(role, Element):
+        update_element(project, lifeline, {"lifelineType": name})
+        role = project.deref(lifeline.get("represent"))
+    role.set("type", Ref(classifier.id))
+    return classifier
+
+
+def link_message_operation(project: Project, message: Element) -> Element | None:
+    """Link a call message to the receiver's operation of the same name, adding the
+    operation when the receiver has none. Returns the operation (None if not possible)."""
+    if message.get("messageSort", "synchCall") not in CALL_SORTS or signature_of(project, message) is not None:
+        return signature_of(project, message)
+    classifier = receiver_classifier(project, message)
+    name = message.name.strip()
+    if classifier is None or not name:
+        return None
+    op = next((o for o, _ in available_operations(project, message) if o.name == name), None)
+    if op is None:
+        op = uml.add_member(project, classifier, "UMLOperation", name)
+    message.set("signature", Ref(op.id))
+    return op
+
+
+def classes_from_sequences(project: Project, interactions: list[Element] | None = None) -> dict[str, int]:
+    """Turn lifeline type names into classes and call messages into their operations.
+
+    Lifelines without a type keep it that way. Returns counts:
+    {"classes": new classes, "lifelines": lifelines linked, "operations": new operations, "messages": messages linked}."""
+    before_classes = {e.id for e in project.elements(uml.CLASSIFIER_TYPES)}
+    before_ops = {e.id for e in project.elements("UMLOperation")}
+    targets = interactions if interactions is not None else list(project.elements("UMLInteraction"))
+    counts = {"classes": 0, "lifelines": 0, "operations": 0, "messages": 0}
+    for interaction in targets:
+        for lifeline in interaction.get("participants") or []:
+            if isinstance(lifeline, Element) and lifeline_type_is_text(project, lifeline):
+                make_lifeline_classifier(project, lifeline)
+                counts["lifelines"] += 1
+        for message in interaction.get("messages") or []:
+            if isinstance(message, Element) and signature_of(project, message) is None:
+                if link_message_operation(project, message) is not None:
+                    counts["messages"] += 1
+    project.reindex()
+    counts["classes"] = sum(1 for e in project.elements(uml.CLASSIFIER_TYPES) if e.id not in before_classes)
+    counts["operations"] = sum(1 for e in project.elements("UMLOperation") if e.id not in before_ops)
+    return counts
+
+
 def update_element(project: Project, element: Element, values: dict[str, Any]) -> None:
     """Apply property-panel values to any element (sequence-specific keys first)."""
     values = dict(values)
@@ -422,6 +580,9 @@ def update_element(project: Project, element: Element, values: dict[str, Any]) -
     guards = values.pop("guards", None)
     operator = values.pop("interactionOperator", None)
     sort = values.pop("messageSort", None)
+    signature = values.pop("signature", None)
+    make_classifier = values.pop("makeClassifier", None)
+    link_messages = values.pop("linkMessages", None)
 
     if element.type == "UMLLifeline":
         role = project.deref(element.get("represent"))
@@ -436,12 +597,23 @@ def update_element(project: Project, element: Element, values: dict[str, Any]) -
                 element.set("represent", Ref(role.id))
                 project.reindex()
             uml.set_type(project, role, "type", lifeline_type_text)
+        if make_classifier:
+            make_lifeline_classifier(project, element, make_classifier)
+        if link_messages:
+            if lifeline_classifier(project, element) is None:
+                raise ModelError("생명선의 타입을 먼저 클래스로 만들어 주세요.")
+            for message in project.elements("UMLMessage"):
+                target = project.deref(message.get("target"))
+                if target is element:
+                    link_message_operation(project, message)
+            project.reindex()
 
     if element.type == "UMLMessage":
         if sort is not None:
             if sort not in MESSAGE_SORTS:
                 raise ModelError(f"알 수 없는 메시지 종류: {sort}")
             element.set("messageSort", sort)
+        _apply_signature(project, element, values, signature)
         if "arguments" in values:
             uml.set_text(element, "arguments", values.pop("arguments"))
         if "assignmentTarget" in values:

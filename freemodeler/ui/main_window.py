@@ -28,13 +28,14 @@ class MainWindow(QMainWindow):
         self.editor = editor or Editor()
         self._refresh_pending = False
         self._syncing = False
+        self._focus_id: str | None = None  # element to show after the next refresh
 
         self.canvas = DiagramCanvas(self.editor, self)
         self.view = DiagramView(self.canvas)
         self.setCentralWidget(self.view)
 
         self.explorer = ModelExplorer()
-        self.properties = PropertiesPanel(self.apply_properties)
+        self.properties = PropertiesPanel(self.apply_properties, self._focus)
         self._dock("모델 탐색기", self.explorer, Qt.DockWidgetArea.LeftDockWidgetArea)
         self._dock("속성", self.properties, Qt.DockWidgetArea.RightDockWidgetArea)
 
@@ -54,6 +55,11 @@ class MainWindow(QMainWindow):
         self.canvas.tool_finished.connect(lambda: self.set_tool("select"))
         self.explorer.selected.connect(self._on_explorer_selected)
         self.explorer.activated.connect(self._on_explorer_activated)
+        self.explorer.add_requested.connect(self.add_element)
+        self.explorer.delete_requested.connect(self.delete_explorer_selection)
+        self.canvas.member_added.connect(self._focus)
+        self.canvas.focus_changed.connect(self._on_canvas_selection)
+        self.canvas.apply_requested.connect(self.apply_properties)
         self.editor.subscribe(self.schedule_refresh)
 
         self.resize(1400, 860)
@@ -65,7 +71,7 @@ class MainWindow(QMainWindow):
         dock = QDockWidget(title, self)
         dock.setObjectName(title)
         dock.setWidget(widget)
-        dock.setMinimumWidth(260)
+        dock.setMinimumWidth(320 if widget is self.properties else 260)
         self.addDockWidget(area, dock)
 
     def _action(self, text: str, slot, shortcut=None) -> QAction:
@@ -86,10 +92,12 @@ class MainWindow(QMainWindow):
         self.act_quit = self._action("종료", self.close, keys.Quit)
         self.act_undo = self._action("실행 취소", self.editor.undo, keys.Undo)
         self.act_redo = self._action("다시 실행", self.editor.redo, keys.Redo)
-        self.act_delete = self._action("삭제", self.delete_selection, keys.Delete)
-        self.act_delete.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-        self.view.addAction(self.act_delete)
-        self.explorer.addAction(self.act_delete)
+        self.act_delete = self._action("삭제 (다이어그램에서 제거)", lambda: self.delete_selection(from_model=False), keys.Delete)
+        self.act_delete_model = self._action("모델에서 삭제", lambda: self.delete_selection(from_model=True), "Ctrl+Delete")
+        for action in (self.act_delete, self.act_delete_model):
+            action.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            self.view.addAction(action)
+            self.explorer.addAction(action)
         self.act_select_all = self._action("모두 선택", self._select_all, keys.SelectAll)
         self.act_select_all.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.view.addAction(self.act_select_all)
@@ -98,6 +106,10 @@ class MainWindow(QMainWindow):
         self.view.addAction(self.act_escape)
         self.act_add_sequence = self._action("시퀀스 다이어그램 추가", lambda: self.add_diagram("sequence"))
         self.act_add_class = self._action("클래스 다이어그램 추가", lambda: self.add_diagram("class"))
+        self.act_classes_from_sequences = self._action("시퀀스의 생명선 타입을 클래스로 만들기…", self.classes_from_sequences)
+        self.act_rename = self._action("이름/멤버 바로 편집", self.edit_selected_inline, "F2")
+        self.act_rename.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self.view.addAction(self.act_rename)
         self.act_zoom_in = self._action("확대", lambda: self.view.zoom(1.25), keys.ZoomIn)
         self.act_zoom_out = self._action("축소", lambda: self.view.zoom(0.8), keys.ZoomOut)
         self.act_zoom_reset = self._action("실제 크기", self.view.reset_zoom, "Ctrl+0")
@@ -118,10 +130,14 @@ class MainWindow(QMainWindow):
             edit_menu.addAction(action)
         edit_menu.addSeparator()
         edit_menu.addAction(self.act_delete)
+        edit_menu.addAction(self.act_delete_model)
         edit_menu.addAction(self.act_select_all)
+        edit_menu.addAction(self.act_rename)
         model_menu = bar.addMenu("모델(&M)")
         model_menu.addAction(self.act_add_sequence)
         model_menu.addAction(self.act_add_class)
+        model_menu.addSeparator()
+        model_menu.addAction(self.act_classes_from_sequences)
         view_menu = bar.addMenu("보기(&V)")
         for action in (self.act_zoom_in, self.act_zoom_out, self.act_zoom_reset):
             view_menu.addAction(action)
@@ -174,12 +190,24 @@ class MainWindow(QMainWindow):
         self.act_undo.setEnabled(self.editor.can_undo)
         self.act_redo.setEnabled(self.editor.can_redo)
         self.setWindowTitle(f"{'*' if self.editor.dirty else ''}{self.editor.display_name} - FreeModeler")
+        focus, self._focus_id = self._focus_id, None
+        if focus is not None and self.editor.project.get(focus) is not None:
+            self._syncing = True
+            self.explorer.select_id(focus)
+            self._syncing = False
+            self.properties.show_element(self.editor.project, self.editor.project.get(focus))
+            return
         self._show_properties(self._current_target())
+
+    def _focus(self, element_id: str) -> None:
+        """Show ``element_id`` in the explorer and property panel after the next refresh."""
+        self._focus_id = element_id
+        self.schedule_refresh()
 
     def _current_target(self) -> str | None:
         selected = self.canvas.selectedItems()
         if len(selected) == 1:
-            return getattr(selected[0], "model_id", None) or getattr(selected[0], "view_id", None)
+            return self.canvas.current_target_id()
         target = self.properties.target_id
         return target if target and self.editor.project.get(target) is not None and not selected else None
 
@@ -198,10 +226,7 @@ class MainWindow(QMainWindow):
         # The scene emits selectionChanged while it is being destroyed with the window.
         if self._syncing or not shiboken6.isValid(self.canvas) or not shiboken6.isValid(self.explorer):
             return
-        selected = self.canvas.selectedItems()
-        element_id = None
-        if len(selected) == 1:
-            element_id = getattr(selected[0], "model_id", None) or getattr(selected[0], "view_id", None)
+        element_id = self.canvas.current_target_id()
         self._show_properties(element_id)
         self._syncing = True
         self.explorer.select_id(element_id)
@@ -233,38 +258,179 @@ class MainWindow(QMainWindow):
                 element = project.get(element_id)
                 if element is None:
                     raise ModelError("요소가 이미 삭제되었습니다.")
+                old_owner = element.parent
                 sequence.update_element(project, element, values)
-                views = uml.views_of(project, element)
-                for view in views:
-                    if view.type == "UMLSeqLifelineView":
-                        layout.fit_lifeline(project, view, font)
-                    else:
-                        layout.fit_node(project, view, font)
-                layout.refresh_edges(project, [v for v in views if uml.is_node_view(v)], font)
-                for diagram in uml.diagrams(project):
-                    if sequence.is_sequence(diagram) and any(v.parent is diagram for v in views):
-                        sequence.relayout(project, diagram)
+                self._refit(project, element)
+                if element.type in uml.MEMBERS and old_owner is not None and old_owner is not element.parent:
+                    self._refit(project, old_owner)  # a member moved to another class
+                if element.type == "UMLLifeline":  # new classes/operations show in class boxes
+                    for classifier in project.elements(uml.CLASSIFIER_TYPES):
+                        for view in uml.views_of(project, classifier):
+                            if uml.is_node_view(view):
+                                layout.fit_node(project, view, self.canvas.font())
         except ModelError as err:
             QMessageBox.warning(self, "적용할 수 없음", str(err))
 
-    def delete_selection(self) -> None:
+    def _refit(self, project, element: Element) -> None:
+        """Resize the views an edit can affect: the element's own views, its owner's
+        box (for a member) and lifelines typed by an edited classifier."""
+        font = self.canvas.font()
+        if element.type == "UMLParameter" and element.parent is not None:
+            element = element.parent
+        shown = element.parent if element.type in uml.MEMBERS and element.parent is not None else element
+        views = uml.views_of(project, shown)
+        if element.type in uml.CLASSIFIER_TYPES:  # a renamed class renames ": Class" lifelines
+            for lifeline in project.elements("UMLLifeline"):
+                if sequence.lifeline_classifier(project, lifeline) is shown:
+                    views += uml.views_of(project, lifeline)
+        if element.type in uml.RELATIONSHIP_TYPES:
+            for view in uml.views_of(project, element):
+                for end in ("tail", "head"):
+                    node = project.deref(view.get(end))
+                    if isinstance(node, Element) and uml.is_node_view(node):
+                        views.append(node)
+        for view in views:
+            if view.type == "UMLSeqLifelineView":
+                layout.fit_lifeline(project, view, font)
+            else:
+                layout.fit_node(project, view, font)
+        layout.refresh_edges(project, [v for v in views if uml.is_node_view(v)], font)
+        touched = {v.parent.id for v in views if v.parent is not None}
+        if element.type == "UMLOperation":  # renaming an operation renames the messages that call it
+            touched |= {d.id for d in uml.diagrams(project) if sequence.is_sequence(d)}
+        for diagram in uml.diagrams(project):
+            if sequence.is_sequence(diagram) and diagram.id in touched:
+                sequence.relayout(project, diagram)
+
+    def add_element(self, owner_id: str, kind: str) -> None:
+        """Add a model element from the explorer's "추가" menu."""
+        if kind.startswith("diagram:"):
+            self.explorer.select_id(owner_id)
+            self.add_diagram(kind.split(":", 1)[1])
+            return
+        try:
+            with self.editor.change() as project:
+                owner = project.get(owner_id)
+                if owner is None:
+                    raise ModelError("요소를 찾을 수 없습니다.")
+                element = uml.create_element(project, owner, kind)
+                self._refit(project, element)
+                new_id = element.id
+        except ModelError as err:
+            QMessageBox.warning(self, "추가할 수 없음", str(err))
+            return
+        self._focus(new_id)
+
+    def edit_selected_inline(self) -> None:
+        """F2: edit the focused member, or the name of the selected element, on the canvas."""
+        from .diagram import NodeItem
+
+        selected = self.canvas.selectedItems()
+        if len(selected) != 1:
+            return
+        item = selected[0]
+        if isinstance(item, NodeItem):
+            if self.canvas.focused_member in item.refs:
+                self.canvas.edit_member(self.canvas.focused_member)
+            else:
+                self.canvas.edit_node(item, "name", item.model_id, "name")
+        elif hasattr(item, "start_edit"):
+            item.start_edit()
+
+    def classes_from_sequences(self) -> None:
+        """Model menu: give every lifeline whose type is only a name a real class, and
+        turn the call messages it receives into that class's operations."""
+        project = self.editor.project
+        names = sorted(
+            {sequence.lifeline_type(project, l) for l in project.elements("UMLLifeline") if sequence.lifeline_type_is_text(project, l)}
+        )
+        unlinked = sum(
+            1
+            for m in project.elements("UMLMessage")
+            if m.get("messageSort", "synchCall") in sequence.CALL_SORTS and sequence.signature_of(project, m) is None and m.name.strip()
+        )
+        if not names and not unlinked:
+            QMessageBox.information(self, "클래스로 만들기", "클래스로 바꿀 생명선 타입이나 연결할 메시지가 없습니다.")
+            return
+        text = "다음 작업을 합니다.\n\n"
+        if names:
+            text += f"• 생명선 타입 {len(names)}개를 클래스로 만듭니다: {', '.join(names)}\n"
+        text += (
+            f"• 오퍼레이션에 연결되지 않은 호출 메시지 {unlinked}개를 받는 클래스의 오퍼레이션으로 만들어 연결합니다.\n"
+            "  (같은 이름의 오퍼레이션이 이미 있으면 그것에 연결합니다. Return/Create/Destroy 메시지는 제외)\n"
+            "• 만든 클래스를 새 클래스 다이어그램에 놓습니다.\n\n"
+            "실행 취소(Ctrl+Z)로 되돌릴 수 있습니다."
+        )
+        if QMessageBox.question(self, "시퀀스의 생명선 타입을 클래스로 만들기", text) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            counts, diagram_id = self.run_classes_from_sequences()
+        except ModelError as err:
+            QMessageBox.warning(self, "만들 수 없음", str(err))
+            return
+        if diagram_id:
+            self.editor.open_diagram(self.editor.project.get(diagram_id))
+        self.statusBar().showMessage(
+            f"클래스 {counts['classes']}개, 오퍼레이션 {counts['operations']}개를 만들고 메시지 {counts['messages']}개를 연결했습니다.", 8000
+        )
+
+    def run_classes_from_sequences(self) -> tuple[dict[str, int], str | None]:
+        font = self.canvas.font()
+        with self.editor.change() as project:
+            before = {e.id for e in project.elements(uml.CLASSIFIER_TYPES)}
+            counts = sequence.classes_from_sequences(project)
+            created = [e for e in project.elements(uml.CLASSIFIER_TYPES) if e.id not in before]
+            diagram_id = None
+            if created:
+                owner = uml.namespace_of(created[0]) or project.root
+                diagram = uml.add_class_diagram(owner)
+                diagram_id = diagram.id
+                x, y, row_height = 40, 40, 0
+                for classifier in created:
+                    view = uml.add_node_view(project, diagram, classifier, x, y)
+                    layout.fit_node(project, view, font)
+                    row_height = max(row_height, view.get("height") or 0)
+                    x += (view.get("width") or 120) + 60
+                    if x > 1000:
+                        x, y, row_height = 40, y + row_height + 60, 0
+                project.reindex()
+            for view in [v for d in uml.diagrams(project) for v in d.get("ownedViews") or []]:
+                model = uml.model_of(project, view)
+                if model is not None and model.type in uml.CLASSIFIER_TYPES and uml.is_node_view(view):
+                    layout.fit_node(project, view, font)
+                elif view.type == "UMLSeqLifelineView":
+                    layout.fit_lifeline(project, view, font)
+            for diagram in uml.diagrams(project):
+                if sequence.is_sequence(diagram):
+                    sequence.relayout(project, diagram)
+        return counts, diagram_id
+
+    def delete_selection(self, from_model: bool = False) -> None:
         if self.explorer.hasFocus():
-            element = self.editor.project.get(self.explorer.current_id())
-            if element is None:
-                return
-            if element is self.editor.project.root:
-                self.statusBar().showMessage("프로젝트 자체는 삭제할 수 없습니다.", 5000)
-                return
-            try:
-                with self.editor.change() as project:
-                    uml.delete_elements(project, [project.get(element.id)])
-                    for diagram in uml.diagrams(project):
-                        if sequence.is_sequence(diagram):
-                            sequence.relayout(project, diagram)
-            except ModelError as err:
-                self.statusBar().showMessage(str(err), 5000)
+            self.delete_explorer_selection()
         else:
-            self.canvas.delete_selected()
+            self.canvas.delete_selected(from_model)
+
+    def delete_explorer_selection(self) -> None:
+        """Delete the element selected in the explorer from the model (with its views)."""
+        element = self.editor.project.get(self.explorer.current_id())
+        if element is None:
+            return
+        if element is self.editor.project.root:
+            self.statusBar().showMessage("프로젝트 자체는 삭제할 수 없습니다.", 5000)
+            return
+        try:
+            with self.editor.change() as project:
+                target = project.get(element.id)
+                owner = target.parent
+                uml.delete_elements(project, [target])
+                if owner is not None and owner.type in uml.CLASSIFIER_TYPES:
+                    self._refit(project, owner)
+                for diagram in uml.diagrams(project):
+                    if sequence.is_sequence(diagram):
+                        sequence.relayout(project, diagram)
+        except ModelError as err:
+            self.statusBar().showMessage(str(err), 5000)
 
     def add_diagram(self, kind: str) -> None:
         selected = self.editor.project.get(self.explorer.current_id())

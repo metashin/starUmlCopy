@@ -17,6 +17,14 @@ MIN_WIDTH = 120.0
 EMPTY_SECTION = 10.0
 
 
+_KEYWORDS = {
+    "UMLInterface": "interface",
+    "UMLEnumeration": "enumeration",
+    "UMLDataType": "dataType",
+    "UMLSignal": "signal",
+}
+
+
 @dataclass
 class Line:
     text: str
@@ -24,16 +32,25 @@ class Line:
     italic: bool = False
     underline: bool = False
     center: bool = False
+    ref: str | None = None  # id of the member shown on this line
 
 
 @dataclass
 class NodeLayout:
-    kind: str  # "classifier", "note", "frame" or "other"
+    kind: str  # "classifier", "icon", "note", "frame" or "other"
     sections: list[list[Line]]
     heights: list[float] = field(default_factory=list)
     width: float = 0.0
     height: float = 0.0
     line_height: float = 0.0
+    # What each section holds: "name", "attributes", "operations", "literals" or "".
+    section_kinds: list[str] = field(default_factory=list)
+
+    def section_top(self, index: int) -> float:
+        return sum(self.heights[:index])
+
+
+ICON_SIZE = 26.0  # diameter of an interface drawn as a circle
 
 
 def line_font(base: QFont, line: Line) -> QFont:
@@ -52,47 +69,75 @@ def _num(value) -> float:
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
 
 
-def _sections(project: Project, view: Element) -> tuple[str, list[list[Line]]]:
+def _sections(project: Project, view: Element) -> tuple[str, list[list[Line]], list[str]]:
     if view.type == "UMLNoteView":
         text = view.get("text") or ""
-        return "note", [[Line(t) for t in text.splitlines()] or [Line("")]]
+        return "note", [[Line(t) for t in text.splitlines()] or [Line("")]], [""]
     model = uml.model_of(project, view)
     if view.type == "UMLFrameView":
         prefix = "sd" if model is not None and model.type == "UMLSequenceDiagram" else "diagram"
-        return "frame", [[Line(f"{prefix} {model.name if model else ''}", bold=True)]]
+        return "frame", [[Line(f"{prefix} {model.name if model else ''}", bold=True)]], [""]
     if model is not None and model.type in uml.NODE_VIEW:
+        name_line = Line(model.name, bold=True, italic=bool(model.get("isAbstract")), center=True, ref=model.id)
+        if uml.is_icon_view(view):
+            return "icon", [[name_line]], ["name"]
         header = []
-        if model.type == "UMLInterface":
-            header.append(Line("«interface»", center=True))
-        stereotype = model.get("stereotype")
-        if isinstance(stereotype, str) and stereotype:
-            header.append(Line(f"«{stereotype}»", center=True))
-        header.append(Line(model.name, bold=True, italic=bool(model.get("isAbstract")), center=True))
+        keyword = _KEYWORDS.get(model.type)
+        if keyword:
+            header.append(Line(f"«{keyword}»", center=True, ref=model.id))
+        stereotype = notation.stereotype_text(project, model)
+        if stereotype:
+            header.append(Line(f"«{stereotype}»", center=True, ref=model.id))
+        header.append(name_line)
         attributes = [
-            Line(notation.format_attribute(project, a), underline=bool(a.get("isStatic")))
+            Line(notation.format_attribute(project, a, stereotype=True), underline=bool(a.get("isStatic")), ref=a.id)
             for a in model.get("attributes") or []
             if isinstance(a, Element)
         ]
         operations = [
             Line(
-                notation.format_operation(project, o),
+                notation.format_operation(project, o, stereotype=True),
                 underline=bool(o.get("isStatic")),
                 italic=bool(o.get("isAbstract")),
+                ref=o.id,
             )
             for o in model.get("operations") or []
             if isinstance(o, Element)
         ]
-        return "classifier", [header, attributes, operations]
+        sections, kinds = [header], ["name"]
+        if model.type == "UMLEnumeration":
+            if not view.get("suppressLiterals"):
+                sections.append([Line(lit.name, ref=lit.id) for lit in model.get("literals") or [] if isinstance(lit, Element)])
+                kinds.append("literals")
+            # Enumerations rarely have attributes/operations: show those compartments only when used.
+            for section, kind in ((attributes, "attributes"), (operations, "operations")):
+                if section and not view.get("suppress" + kind.capitalize()):
+                    sections.append(section)
+                    kinds.append(kind)
+            return "classifier", sections, kinds
+        if not view.get("suppressAttributes"):
+            sections.append(attributes)
+            kinds.append("attributes")
+        if not view.get("suppressOperations"):
+            sections.append(operations)
+            kinds.append("operations")
+        return "classifier", sections, kinds
     title = [Line(f"«{notation.short_type(model.type if model else view.type)}»", center=True)]
     if model is not None and model.name:
         title.append(Line(model.name, bold=True, center=True))
-    return "other", [title]
+    return "other", [title], [""]
 
 
 def compute(project: Project, view: Element, font: QFont, fit: bool = False) -> NodeLayout:
     """Lay out a node. Stored sizes are minimums; ``fit`` shrinks the height to the content."""
-    kind, sections = _sections(project, view)
+    kind, sections, kinds = _sections(project, view)
     line_height = QFontMetricsF(font).height()
+    if kind == "icon":
+        # A circle with the name underneath; the stored size is the circle's box.
+        name = sections[0][0]
+        width = max(ICON_SIZE, math.ceil(text_width(line_font(font, name), name.text) + 4))
+        height = math.ceil(ICON_SIZE + line_height + 2)
+        return NodeLayout(kind, sections, [height], width, height, line_height, kinds)
     width = MIN_WIDTH
     heights = []
     for section in sections:
@@ -104,20 +149,24 @@ def compute(project: Project, view: Element, font: QFont, fit: bool = False) -> 
     height = content_height if fit else max(content_height, _num(view.get("height")))
     width, height = math.ceil(width), math.ceil(height)
     heights[-1] += height - content_height
-    return NodeLayout(kind, sections, heights, width, height, line_height)
+    return NodeLayout(kind, sections, heights, width, height, line_height, kinds)
 
 
 def fit_node(project: Project, view: Element, font: QFont) -> None:
     """Store the content-based size of a class/interface view."""
     node = compute(project, view, font, fit=True)
-    if node.kind == "classifier":
+    if node.kind in ("classifier", "icon"):
         view.set("width", node.width)
         view.set("height", node.height)
 
 
 def node_rect(project: Project, view: Element, font: QFont) -> geometry.Rect:
+    """The area edges attach to (the circle of an interface icon)."""
     node = compute(project, view, font)
-    return (_num(view.get("left")), _num(view.get("top")), node.width, node.height)
+    left, top = _num(view.get("left")), _num(view.get("top"))
+    if node.kind == "icon":
+        return (left + node.width / 2 - ICON_SIZE / 2, top, ICON_SIZE, ICON_SIZE)
+    return (left, top, node.width, node.height)
 
 
 def refresh_edges(project: Project, views: list[Element], font: QFont) -> None:

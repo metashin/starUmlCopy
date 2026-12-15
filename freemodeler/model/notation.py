@@ -35,8 +35,19 @@ def _vis(element: Element) -> str:
     return VIS_SYMBOL.get(element.get("visibility", "public"), "+")
 
 
-def format_attribute(project: Project, attr: Element) -> str:
-    text = _vis(attr) + attr.name
+def stereotype_text(project: Project, element: Element) -> str:
+    """The stereotype name: a plain string or a reference to a UMLStereotype."""
+    return type_text(project, element.get("stereotype"))
+
+
+def _stereo_prefix(project: Project, element: Element) -> str:
+    name = stereotype_text(project, element)
+    return f"«{name}» " if name else ""
+
+
+def format_attribute(project: Project, attr: Element, stereotype: bool = False) -> str:
+    text = (_stereo_prefix(project, attr) if stereotype else "") + _vis(attr)
+    text += ("/" if attr.get("isDerived") else "") + attr.name
     type_name = type_text(project, attr.get("type"))
     if type_name:
         text += ": " + type_name
@@ -56,19 +67,49 @@ def _format_param(project: Project, param: Element) -> str:
     type_name = type_text(project, param.get("type"))
     if type_name:
         text += ": " + type_name
+    default = param.get("defaultValue")
+    if default not in (None, ""):
+        text += f" = {default}"
     return text
 
 
-def format_operation(project: Project, op: Element) -> str:
+def parameters_of(op: Element) -> tuple[list[Element], Element | None]:
+    """(input parameters, return parameter) of an operation."""
     params = [p for p in op.get("parameters") or [] if isinstance(p, Element)]
     inputs = [p for p in params if p.get("direction") != "return"]
     result = next((p for p in params if p.get("direction") == "return"), None)
-    text = _vis(op) + op.name + "(" + ", ".join(_format_param(project, p) for p in inputs) + ")"
-    if result is not None:
-        type_name = type_text(project, result.get("type"))
-        if type_name:
-            text += ": " + type_name
+    return inputs, result
+
+
+def format_parameters(project: Project, op: Element) -> str:
+    return ", ".join(_format_param(project, p) for p in parameters_of(op)[0])
+
+
+def return_type(project: Project, op: Element) -> str:
+    result = parameters_of(op)[1]
+    return type_text(project, result.get("type")) if result is not None else ""
+
+
+def format_operation(project: Project, op: Element, visibility: bool = True, stereotype: bool = False) -> str:
+    text = (_stereo_prefix(project, op) if stereotype else "") + (_vis(op) if visibility else "") + op.name + "(" + format_parameters(project, op) + ")"
+    type_name = return_type(project, op)
+    if type_name:
+        text += ": " + type_name
     return text
+
+
+def format_member(project: Project, element: Element, stereotype: bool = False) -> str:
+    """One-line label of an attribute, operation, parameter or enumeration literal."""
+    if element.type == "UMLAttribute":
+        return format_attribute(project, element, stereotype)
+    if element.type == "UMLOperation":
+        return format_operation(project, element, stereotype=stereotype)
+    if element.type == "UMLParameter":
+        if element.get("direction") == "return":
+            type_name = type_text(project, element.get("type"))
+            return f"return: {type_name}" if type_name else "return"
+        return _format_param(project, element)
+    return (_stereo_prefix(project, element) if stereotype else "") + element.name
 
 
 @dataclass
@@ -78,6 +119,7 @@ class ParsedAttribute:
     type: str = ""
     multiplicity: str = ""
     default: str = ""
+    derived: bool = False
 
 
 @dataclass
@@ -85,6 +127,7 @@ class ParsedParam:
     name: str
     type: str = ""
     direction: str = "in"
+    default: str = ""
 
 
 @dataclass
@@ -96,7 +139,7 @@ class ParsedOperation:
 
 
 _ATTR = re.compile(
-    r"^\s*(?P<vis>[+\-#~])?\s*(?P<name>[^:\[=\s][^:\[=]*?)\s*"
+    r"^\s*(?P<vis>[+\-#~])?\s*(?P<derived>/)?\s*(?P<name>[^:\[=\s/][^:\[=]*?)\s*"
     r"(?::\s*(?P<type>[^\[=]+?))?\s*"
     r"(?:\[(?P<mult>[^\]]*)\])?\s*"
     r"(?:=\s*(?P<default>.*?))?\s*$"
@@ -106,7 +149,8 @@ _OP = re.compile(
     r"(?::\s*(?P<ret>.+?))?\s*$"
 )
 _PARAM = re.compile(
-    r"^\s*(?:(?P<dir>in|out|inout)\s+)?(?P<name>[^:\s][^:]*?)\s*(?::\s*(?P<type>.+?))?\s*$"
+    r"^\s*(?:(?P<dir>in|out|inout)\s+)?(?P<name>[^:=\s][^:=]*?)\s*(?::\s*(?P<type>[^=]+?))?\s*"
+    r"(?:=\s*(?P<default>.*?))?\s*$"
 )
 
 
@@ -145,11 +189,29 @@ def parse_attributes(text: str) -> list[ParsedAttribute]:
                 type=(match["type"] or "").strip(),
                 multiplicity=(match["mult"] or "").strip(),
                 default=(match["default"] or "").strip(),
+                derived=bool(match["derived"]),
             )
         )
     if errors:
         raise ModelError("속성 형식을 이해할 수 없습니다 (예: +name: String[0..1] = \"\")\n" + "\n".join(errors))
     return result
+
+
+def parse_parameters(text: str) -> list[ParsedParam]:
+    """``a: int, out b: String`` -> parameters (raises ModelError on a bad one)."""
+    params = []
+    for raw in _split_params(text):
+        match = _PARAM.match(raw)
+        if not match:
+            raise ModelError(f"파라미터 형식을 이해할 수 없습니다: '{raw.strip()}' (예: count: int, out result: String)")
+        params.append(_param(match))
+    return params
+
+
+def _param(match: re.Match) -> ParsedParam:
+    return ParsedParam(
+        match["name"].strip(), (match["type"] or "").strip(), match["dir"] or "in", (match["default"] or "").strip()
+    )
 
 
 def parse_operations(text: str) -> list[ParsedOperation]:
@@ -163,7 +225,7 @@ def parse_operations(text: str) -> list[ParsedOperation]:
                 if not pm:
                     match = None
                     break
-                params.append(ParsedParam(pm["name"].strip(), (pm["type"] or "").strip(), pm["dir"] or "in"))
+                params.append(_param(pm))
         if not match:
             errors.append(f"{number}번째 줄: '{line.strip()}'")
             continue
@@ -178,3 +240,17 @@ def parse_operations(text: str) -> list[ParsedOperation]:
     if errors:
         raise ModelError("오퍼레이션 형식을 이해할 수 없습니다 (예: +run(count: int): void)\n" + "\n".join(errors))
     return result
+
+
+def parse_member(type_: str, text: str) -> ParsedAttribute | ParsedOperation | str:
+    """One line typed on the diagram for an attribute, operation or literal."""
+    if not text.strip():
+        raise ModelError("내용이 비어 있습니다.")
+    if type_ == "UMLAttribute":
+        return parse_attributes(text.strip())[0]
+    if type_ == "UMLOperation":
+        if "(" not in text:  # "run" is accepted as "run()"
+            head, sep, ret = text.partition(":")
+            text = f"{head.strip()}(){sep}{ret}"
+        return parse_operations(text.strip())[0]
+    return text.strip()

@@ -144,7 +144,7 @@ def test_message_properties(setup):
     sequence.update_element(
         project, message, {"name": "find", "arguments": "id", "assignmentTarget": "order", "messageSort": "asynchCall"}
     )
-    assert sequence.message_label(message) == "order = find(id)"
+    assert sequence.message_label(project, message) == "order = find(id)"
     assert message.get("messageSort") == "asynchCall"
 
 
