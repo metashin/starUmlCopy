@@ -5,7 +5,7 @@
  * The look is FreeModeler's own, following the UML 2.5.1 notation.
  */
 import { elements, notation as fmt, sequence, type Repository } from "@freemodeler/core";
-import { diagrams } from "@freemodeler/core";
+import { arrange, diagrams } from "@freemodeler/core";
 import type { Box, Outline, Point } from "./geometry.ts";
 import type { FontSpec, Measure } from "./measure.ts";
 import { wrapText } from "./measure.ts";
@@ -32,6 +32,8 @@ export interface Ctx {
   kind: string;
   /** Execution specifications of lifeline shapes, derived from the messages. */
   activations: Map<string, Activation[]>;
+  /** Drag preview of combined fragment operand heights. */
+  operandHeights?: ReadonlyMap<string, readonly number[]>;
 }
 
 export interface Style {
@@ -330,9 +332,10 @@ const FIGURES: Record<string, Figure> = {
     nodes.push(textNode(b.x + 6, b.y + 3, operator, st, { bold: true }));
     const regions: Region[] = [];
     const operands = e !== undefined ? repo.children(e, "operand") : [];
-    const h = b.h / Math.max(1, operands.length);
+    const heights = arrange.operandHeights(repo, v, b.h, ctx.operandHeights?.get(v));
+    let top = b.y;
     operands.forEach((op, i) => {
-      const top = b.y + i * h;
+      if (i) top += heights[i - 1]!;
       if (i) nodes.push(line(b.x, top, b.x + b.w, top, st, { "stroke-dasharray": "6 4" }));
       const guard = repo.get<string | undefined>(op, "guard") ?? "";
       const gy = top + (i ? 4 : tagH + 4);

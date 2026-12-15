@@ -44,6 +44,8 @@ export interface RenderOptions {
   boxes?: ReadonlyMap<string, Box>;
   /** Bend point preview of lines. */
   edgePoints?: ReadonlyMap<string, Point[]>;
+  /** Operand height preview of combined fragments (all operands, top to bottom). */
+  operandHeights?: ReadonlyMap<string, readonly number[]>;
 }
 
 export interface Rendered {
@@ -100,7 +102,7 @@ export function renderDiagram(repo: Repository, diagram: string, options: Render
   const measure = options.measure ?? approxMeasure;
   const kind = diagramKind(repo, diagram);
   const views = repo.children(diagram, "views");
-  const ctx: Ctx = { repo, theme, measure, kind, activations: activations(repo, views, options.offsets) };
+  const ctx: Ctx = { repo, theme, measure, kind, activations: activations(repo, views, options.offsets), ...(options.operandHeights ? { operandHeights: options.operandHeights } : {}) };
 
   const shapes = views.filter((v) => repo.data(v).mc === "Shape");
   const boxOf = (v: string): Box => {

@@ -3,7 +3,7 @@
  * Changing functions must run inside CommandManager.run().
  */
 import type { Repository } from "../model/repository.ts";
-import { CONTAINER_NOTATIONS, MIN_SIZE } from "./kinds.ts";
+import { CONTAINER_NOTATIONS, MIN_SIZE, diagramKind } from "./kinds.ts";
 
 export interface Box {
   x: number;
@@ -42,6 +42,16 @@ export function containedShapes(repo: Repository, container: string): string[] {
 export const snap = (value: number, grid: number): number => (grid > 0 ? Math.round(value / grid) * grid : Math.round(value));
 
 /**
+ * Lifeline heads stay at the top of a sequence diagram: they only move sideways.
+ * Every other figure (notes, fragments, ...) moves freely.
+ */
+export function movesSidewaysOnly(repo: Repository, shape: string): boolean {
+  if (repo.get<string | undefined>(shape, "notation") !== "lifeline") return false;
+  const diagram = repo.owner(shape);
+  return diagram !== undefined && diagramKind(repo, diagram) === "sequence";
+}
+
+/**
  * Move shapes (with the shapes inside them) and the bend points of lines whose
  * both ends move. Selected lines move their bend points.
  */
@@ -52,9 +62,10 @@ export function moveViews(repo: Repository, views: readonly string[], dx: number
     shapes.add(v);
     for (const inner of containedShapes(repo, v)) shapes.add(inner);
   }
+  const sideways = new Set([...shapes].filter((s) => movesSidewaysOnly(repo, s)));
   for (const s of shapes) {
     repo.set(s, "x", Math.round(repo.get<number>(s, "x") + dx));
-    repo.set(s, "y", Math.round(repo.get<number>(s, "y") + dy));
+    if (!sideways.has(s)) repo.set(s, "y", Math.round(repo.get<number>(s, "y") + dy));
   }
   const diagrams = new Set([...shapes].map((s) => repo.owner(s)!));
   for (const v of views) if (isEdge(repo, v)) diagrams.add(repo.owner(v)!);
@@ -62,10 +73,13 @@ export function moveViews(repo: Repository, views: readonly string[], dx: number
   for (const diagram of diagrams) {
     for (const e of repo.children(diagram, "views")) {
       if (!isEdge(repo, e)) continue;
-      const both = shapes.has(repo.get<string>(e, "source")) && shapes.has(repo.get<string>(e, "target"));
+      const source = repo.get<string>(e, "source");
+      const target = repo.get<string>(e, "target");
+      const both = shapes.has(source) && shapes.has(target);
       if (!both && !selectedEdges.has(e)) continue;
+      const ey = sideways.has(source) || sideways.has(target) ? 0 : dy;
       const points = repo.get<number[][] | undefined>(e, "points");
-      if (points?.length) repo.set(e, "points", points.map(([x, y]) => [Math.round(x! + dx), Math.round(y! + dy)]));
+      if (points?.length) repo.set(e, "points", points.map(([x, y]) => [Math.round(x! + dx), Math.round(y! + ey)]));
     }
   }
   return [...shapes];
@@ -75,10 +89,97 @@ export function moveViews(repo: Repository, views: readonly string[], dx: number
 export function resizeShape(repo: Repository, shape: string, box: Box): void {
   const notation = repo.get<string | undefined>(shape, "notation") ?? "";
   const [mw, mh] = MIN_SIZE[notation] ?? [20, 16];
+  const operands = resizedOperandHeights(repo, shape, box);
   repo.set(shape, "x", Math.round(box.x));
   repo.set(shape, "y", Math.round(box.y));
   repo.set(shape, "w", Math.round(Math.max(mw, box.w)));
   repo.set(shape, "h", Math.round(Math.max(mh, box.h)));
+  if (operands !== undefined) setOperandHeights(repo, shape, operands);
+}
+
+// ---------------------------------------------------------------- combined fragment operands
+
+/** Smallest height of one operand of a combined fragment view. */
+export const MIN_OPERAND_HEIGHT = 24;
+
+type FragmentOptions = { operandHeights?: unknown } | undefined;
+
+/**
+ * Split a combined fragment of the given height into n operands, top to bottom.
+ * `saved` holds the heights of the first operands; the last operand takes what
+ * is left. Missing values share the remaining space evenly, and every operand
+ * keeps at least MIN_OPERAND_HEIGHT (less only if the fragment is too small).
+ */
+export function splitOperands(height: number, n: number, saved: readonly unknown[] = []): number[] {
+  const count = Math.max(1, n);
+  const min = Math.min(MIN_OPERAND_HEIGHT, height / count);
+  const out: number[] = [];
+  let used = 0;
+  for (let i = 0; i < count - 1; i++) {
+    const rest = count - i;
+    const value = saved[i];
+    const wanted = typeof value === "number" && Number.isFinite(value) ? value : (height - used) / rest;
+    const h = Math.min(Math.max(wanted, min), height - used - min * (rest - 1));
+    out.push(h);
+    used += h;
+  }
+  out.push(height - used);
+  return out;
+}
+
+/**
+ * Heights of the operands of a combined fragment view, top to bottom, from
+ * Shape.options.operandHeights. `height` and `saved` override the stored
+ * values (drag previews).
+ */
+export function operandHeights(repo: Repository, shape: string, height?: number, saved?: readonly number[]): number[] {
+  const element = repo.get<string | undefined>(shape, "element");
+  const n = element !== undefined && repo.has(element) ? repo.children(element, "operand").length : 1;
+  const stored = repo.get<FragmentOptions>(shape, "options")?.operandHeights;
+  return splitOperands(height ?? repo.get<number>(shape, "h") ?? 0, n, saved ?? (Array.isArray(stored) ? stored : []));
+}
+
+/** Store operand heights (the last one is implied by the fragment height). */
+export function setOperandHeights(repo: Repository, shape: string, heights: readonly number[]): void {
+  const options = repo.get<Record<string, unknown> | undefined>(shape, "options") ?? {};
+  repo.set(shape, "options", { ...options, operandHeights: heights.slice(0, -1).map((h) => Math.round(h)) });
+}
+
+/**
+ * Operand heights after dragging boundary `index` (the line above operand
+ * `index`, 1 ≤ index < n) to `offset` below the fragment top. Only the two
+ * operands next to the line change.
+ */
+export function withOperandBoundary(heights: readonly number[], index: number, offset: number): number[] {
+  if (index < 1 || index >= heights.length) return [...heights];
+  const out = [...heights];
+  const above = out.slice(0, index - 1).reduce((a, b) => a + b, 0);
+  const pair = out[index - 1]! + out[index]!;
+  const min = Math.min(MIN_OPERAND_HEIGHT, pair / 2);
+  const first = Math.min(Math.max(Math.round(offset - above), min), pair - min);
+  out[index - 1] = first;
+  out[index] = pair - first;
+  return out;
+}
+
+/** Drag operand boundary `index` of a combined fragment view to diagram y. */
+export function moveOperandBoundary(repo: Repository, shape: string, index: number, y: number): void {
+  const top = repo.get<number>(shape, "y") ?? 0;
+  setOperandHeights(repo, shape, withOperandBoundary(operandHeights(repo, shape), index, y - top));
+}
+
+/**
+ * Operand heights for a fragment resized to `box`: moving the top edge changes
+ * the first operand and moving the bottom edge the last, so the inner lines stay
+ * where they are. Undefined when the view is not a fragment with stored heights.
+ */
+export function resizedOperandHeights(repo: Repository, shape: string, box: Box): number[] | undefined {
+  if (repo.get<string | undefined>(shape, "notation") !== "fragment") return undefined;
+  if (!Array.isArray(repo.get<FragmentOptions>(shape, "options")?.operandHeights)) return undefined;
+  const heights = operandHeights(repo, shape);
+  if (heights.length < 2) return undefined;
+  heights[0] = heights[0]! - (box.y - (repo.get<number>(shape, "y") ?? 0));
+  return splitOperands(box.h, heights.length, heights.slice(0, -1));
 }
 
 export type AlignMode = "left" | "center" | "right" | "top" | "middle" | "bottom";

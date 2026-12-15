@@ -10,6 +10,7 @@
  * back exactly as it was read, so a file opened and saved without edits is
  * byte-for-byte identical.
  */
+import { splitOperands } from "../diagram/arrange.ts";
 import { ModelError } from "../errors.ts";
 import { checkAttr, metaclass } from "../model/metamodel.ts";
 import { formatMultiplicity, parseMultiplicity } from "../model/multiplicity.ts";
@@ -249,6 +250,56 @@ const lifelineSubViewsKey: KeySpec = {
   },
 };
 
+/** Operand heights of a fragment view, from Shape.options.operandHeights. */
+function fragmentOperandHeights(id: string, look: Lookup): number[] {
+  const p = look.props(id);
+  const element = typeof p.element === "string" ? p.element : undefined;
+  const n = element !== undefined ? look.children(element, "operand").length : 1;
+  const saved = optionsOf(look, id).operandHeights;
+  return splitOperands(Number(p.h ?? 0), n, Array.isArray(saved) ? saved : []);
+}
+
+const isOperandCompartment = (v: Raw): v is RawObject => isElement(v) && v._type === "UMLInteractionOperandCompartmentView";
+const isOperandView = (v: Raw): v is RawObject => isElement(v) && v._type === "UMLInteractionOperandView";
+
+/** Combined fragment views keep one sub-view per operand; their heights are Shape.options.operandHeights. */
+const fragmentSubViewsKey: KeySpec = {
+  covers: (id) => [
+    [id, "x"],
+    [id, "y"],
+    [id, "w"],
+    [id, "h"],
+    [id, "options"],
+  ],
+  read(raw, data) {
+    const compartment = Array.isArray(raw) ? raw.find(isOperandCompartment) : undefined;
+    const operands = Array.isArray(compartment?.subViews) ? compartment.subViews.filter(isOperandView) : [];
+    const heights = operands.map((v) => v.height);
+    if (heights.length > 1 && heights.every((h) => typeof h === "number" && Number.isFinite(h) && h > 0)) {
+      data.props.options = { ...(data.props.options as Options | undefined), operandHeights: (heights as number[]).slice(0, -1) };
+    }
+  },
+  write(id, look) {
+    const raw = look.ext(id)?.raw?.subViews;
+    if (!Array.isArray(raw)) return undefined;
+    const { x = 0, y = 0, w = 0 } = look.props(id) as Record<string, number>;
+    const heights = fragmentOperandHeights(id, look);
+    return raw.map((v) => {
+      if (!isOperandCompartment(v) || !Array.isArray(v.subViews)) return v;
+      let top = y;
+      let i = 0;
+      const subViews = v.subViews.map((o) => {
+        if (!isOperandView(o) || i >= heights.length) return o;
+        const h = heights[i++]!;
+        const out = { ...o, left: x, top: Math.round(top), width: w, height: Math.round(h) };
+        top += h;
+        return out;
+      });
+      return { ...v, subViews };
+    });
+  },
+};
+
 // ---------------------------------------------------------------- type table
 
 interface TypeSpec {
@@ -399,7 +450,13 @@ const SHAPE_VIEWS: Record<string, string> = {
   UMLCombinedFragmentView: "fragment",
 };
 for (const [type, notation] of Object.entries(SHAPE_VIEWS)) {
-  const keys = notation.endsWith(".box") ? boxKeys : notation === "lifeline" ? { ...shapeKeys, subViews: lifelineSubViewsKey } : shapeKeys;
+  const keys = notation.endsWith(".box")
+    ? boxKeys
+    : notation === "lifeline"
+      ? { ...shapeKeys, subViews: lifelineSubViewsKey }
+      : notation === "fragment"
+        ? { ...shapeKeys, subViews: fragmentSubViewsKey }
+        : shapeKeys;
   TYPES[type] = { mc: "Shape", keys, fixed: { notation } };
 }
 for (const type of [
@@ -796,7 +853,8 @@ function newView(repo: Repository, look: Lookup, id: string, type: string): RawO
   if (p.notation === "fragment") {
     const compartment = sub("operands");
     const operands = element !== undefined ? repo.children(element, "operand") : [];
-    const height = Number(p.h ?? 0) / Math.max(1, operands.length);
+    const heights = fragmentOperandHeights(id, look);
+    const tops = heights.map((_, i) => Number(p.y ?? 0) + heights.slice(0, i).reduce((a, b) => a + b, 0));
     const operandViews = operands.map((operand, i) => ({
       _type: "UMLInteractionOperandView",
       _id: sub(`operand${i}`),
@@ -805,9 +863,9 @@ function newView(repo: Repository, look: Lookup, id: string, type: string): RawO
       subViews: [{ _type: "LabelView", _id: sub(`guard${i}`), _parent: ref(sub(`operand${i}`)) }],
       guardLabel: ref(sub(`guard${i}`)),
       left: p.x ?? 0,
-      top: Math.round(Number(p.y ?? 0) + i * height),
+      top: Math.round(tops[i] ?? 0),
       width: p.w ?? 0,
-      height: Math.round(height),
+      height: Math.round(heights[i] ?? 0),
     }));
     return {
       ...head,

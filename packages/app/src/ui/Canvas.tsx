@@ -17,6 +17,7 @@ type Drag =
   | { kind: "move"; start: Point; views: string[]; dx: number; dy: number; moved: boolean }
   | { kind: "marquee"; start: Point; current: Point; mode: "replace" | "add" }
   | { kind: "resize"; view: string; handle: Handle; start: Point; from: Box; box: Box }
+  | { kind: "operand"; view: string; index: number; from: number[]; heights: number[] }
   | { kind: "connect"; source: string; current: Point }
   | { kind: "bend"; edge: string; index: number; points: Point[] }
   | { kind: "end"; edge: string; end: "source" | "target"; current: Point }
@@ -60,6 +61,7 @@ export function Canvas({ editor, revision, theme, onContextMenu, registerEdit, r
   const [drag, setDrag] = useState<Drag | undefined>();
   const [editing, setEditing] = useState<Editing | undefined>();
   const [hover, setHover] = useState<string | undefined>();
+  const [onBoundary, setOnBoundary] = useState(false);
   const [size, setSize] = useState({ w: 800, h: 600 });
   const pendingEdit = useRef<string | undefined>(undefined);
   const spaceDown = useRef(false);
@@ -72,8 +74,8 @@ export function Canvas({ editor, revision, theme, onContextMenu, registerEdit, r
     const offsets = new Map<string, readonly [number, number]>();
     const boxes = new Map<string, Box>();
     const edgePoints = new Map<string, Point[]>();
+    const operandHeights = new Map<string, number[]>();
     if (drag?.kind === "move" && drag.moved) {
-      const sequence = editor.activeKind === "sequence";
       const shapes = new Set<string>();
       for (const v of drag.views) {
         if (!repo.has(v)) continue;
@@ -83,11 +85,16 @@ export function Canvas({ editor, revision, theme, onContextMenu, registerEdit, r
           for (const inner of arrange.containedShapes(repo, v)) shapes.add(inner);
         } else offsets.set(v, [drag.dx, drag.dy]);
       }
-      for (const s of shapes) offsets.set(s, [drag.dx, sequence ? 0 : drag.dy]);
+      for (const s of shapes) offsets.set(s, [drag.dx, arrange.movesSidewaysOnly(repo, s) ? 0 : drag.dy]);
     }
-    if (drag?.kind === "resize") boxes.set(drag.view, drag.box);
+    if (drag?.kind === "resize") {
+      boxes.set(drag.view, drag.box);
+      const heights = arrange.resizedOperandHeights(repo, drag.view, drag.box);
+      if (heights) operandHeights.set(drag.view, heights);
+    }
     if (drag?.kind === "bend") edgePoints.set(drag.edge, drag.points);
-    return { offsets, boxes, edgePoints };
+    if (drag?.kind === "operand") operandHeights.set(drag.view, drag.heights);
+    return { offsets, boxes, edgePoints, operandHeights };
   }, [drag, repo, editor]);
 
   const rendered = useMemo(() => {
@@ -185,6 +192,27 @@ export function Canvas({ editor, revision, theme, onContextMenu, registerEdit, r
       return undefined;
     },
     [layout],
+  );
+
+  /** Dashed line between two operands of a combined fragment, near p. */
+  const operandBoundaryAt = useCallback(
+    (p: Point): { view: string; index: number; heights: number[] } | undefined => {
+      if (!layout) return undefined;
+      const tolerance = 5 / zoom;
+      for (let i = layout.order.length - 1; i >= 0; i--) {
+        const id = layout.order[i]!;
+        const g = layout.shapes.get(id)!;
+        if (g.notation !== "fragment" || p[0] < g.box.x || p[0] > g.box.x + g.box.w) continue;
+        const heights = arrange.operandHeights(repo, id, g.box.h);
+        let y = g.box.y;
+        for (let k = 1; k < heights.length; k++) {
+          y += heights[k - 1]!;
+          if (Math.abs(p[1] - y) <= tolerance) return { view: id, index: k, heights };
+        }
+      }
+      return undefined;
+    },
+    [layout, repo, zoom],
   );
 
   const handlesOf = useCallback(
@@ -319,7 +347,15 @@ export function Canvas({ editor, revision, theme, onContextMenu, registerEdit, r
       }
     }
 
+    // An operand line of a combined fragment, unless a message lies on it.
     const hit = viewAt(p);
+    const boundary = e.shiftKey || e.ctrlKey || e.metaKey || (hit !== undefined && layout.edges.has(hit)) ? undefined : operandBoundaryAt(p);
+    if (boundary) {
+      editor.select([boundary.view]);
+      setDrag({ kind: "operand", view: boundary.view, index: boundary.index, from: boundary.heights, heights: boundary.heights });
+      return;
+    }
+
     if (hit === undefined) {
       setDrag({ kind: "marquee", start: p, current: p, mode: e.shiftKey || e.ctrlKey || e.metaKey ? "add" : "replace" });
       if (!e.shiftKey && !e.ctrlKey && !e.metaKey) editor.select([]);
@@ -340,6 +376,8 @@ export function Canvas({ editor, revision, theme, onContextMenu, registerEdit, r
     if (!drag) {
       if (editor.tool !== undefined) setHover(kinds.TOOLS[editor.tool]?.kind === "node" ? containerAt(p) : shapeAt(p));
       else if (hover !== undefined) setHover(undefined);
+      const boundary = editor.tool === undefined && operandBoundaryAt(p) !== undefined;
+      if (boundary !== onBoundary) setOnBoundary(boundary);
       return;
     }
     switch (drag.kind) {
@@ -392,6 +430,13 @@ export function Canvas({ editor, revision, theme, onContextMenu, registerEdit, r
         setDrag({ ...drag, box: { x, y, w: Math.max(10, w), h: Math.max(6, h) } });
         return;
       }
+      case "operand": {
+        const g = layout.shapes.get(drag.view);
+        if (!g) return;
+        const y = editor.grid.snap && !e.altKey ? arrange.snap(p[1], editor.grid.size) : p[1];
+        setDrag({ ...drag, heights: arrange.withOperandBoundary(drag.from, drag.index, y - g.box.y) });
+        return;
+      }
       case "connect":
         setHover(shapeAt(p));
         setDrag({ ...drag, current: p });
@@ -428,6 +473,9 @@ export function Canvas({ editor, revision, theme, onContextMenu, registerEdit, r
       }
       case "resize":
         editor.resize(current.view, current.box);
+        return;
+      case "operand":
+        if (current.heights.some((h, i) => Math.round(h) !== Math.round(current.from[i]!))) editor.setOperandHeights(current.view, current.heights);
         return;
       case "connect": {
         const target = shapeAt(p);
@@ -553,7 +601,7 @@ export function Canvas({ editor, revision, theme, onContextMenu, registerEdit, r
         onPointerUp={onPointerUp}
         onDoubleClick={onDoubleClick}
         onContextMenu={onContext}
-        style={{ cursor: drag?.kind === "pan" ? "grabbing" : editor.tool !== undefined ? "crosshair" : undefined }}
+        style={{ cursor: drag?.kind === "pan" ? "grabbing" : editor.tool !== undefined ? "crosshair" : drag?.kind === "operand" || (!drag && onBoundary) ? "row-resize" : undefined }}
       >
         <defs>
           <pattern id="fm-grid" width={gridSize} height={gridSize} patternUnits="userSpaceOnUse" x={-origin[0] * zoom} y={-origin[1] * zoom}>

@@ -57,6 +57,26 @@ describe("copy and paste", () => {
 });
 
 describe("arranging figures", () => {
+  it("moves notes and fragments of a sequence diagram freely, lifeline heads only sideways", () => {
+    const { repo, commands, model } = newProject();
+    const { lifeline, note, fragment } = commands.run("준비", (r) => {
+      const seq = sequence.createSequenceDiagram(r, model);
+      const lifeline = diagrams.placeLifeline(r, seq.diagram, sequence.createLifeline(r, seq.interaction, "a"), 60);
+      const note = diagrams.addNote(r, seq.diagram, 400, 100, "메모");
+      const element = sequence.createFragment(r, seq.interaction, "alt");
+      const fragment = r.create("Shape", seq.diagram, "views", { element, notation: "fragment", x: 30, y: 300, w: 300, h: 100 });
+      return { lifeline, note, fragment };
+    });
+    const at = (v: string) => [repo.get<number>(v, "x"), repo.get<number>(v, "y")];
+    const [lx, ly] = at(lifeline);
+    const [nx, ny] = at(note);
+    const [fx, fy] = at(fragment);
+    commands.run("이동", (r) => arrange.moveViews(r, [lifeline, note, fragment], 20, 50));
+    expect(at(lifeline)).toEqual([lx! + 20, ly]);
+    expect(at(note)).toEqual([nx! + 20, ny! + 50]);
+    expect(at(fragment)).toEqual([fx! + 20, fy! + 50]);
+  });
+
   it("moves the figures inside a container with it", () => {
     const { repo, commands, pkg, inner } = classDiagram();
     const x = repo.get<number>(inner.shape, "x");

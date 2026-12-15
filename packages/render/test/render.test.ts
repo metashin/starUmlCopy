@@ -164,3 +164,19 @@ describe("PDF export", () => {
     offsets.forEach((offset, i) => expect(text.slice(offset).startsWith(`${i + 1} 0 obj`)).toBe(true));
   });
 });
+
+describe("combined fragments", () => {
+  it("draws operand lines at the stored heights, or the drag preview", () => {
+    const { repo, commands, model } = project();
+    const { diagram, view } = commands.run("x", (r) => {
+      const seq = sequence.createSequenceDiagram(r, model);
+      const fragment = sequence.createFragment(r, seq.interaction, "alt", 3);
+      const view = r.create("Shape", seq.diagram, "views", { element: fragment, notation: "fragment", x: 30, y: 100, w: 300, h: 300, options: { operandHeights: [60, 140] } });
+      return { diagram: seq.diagram, view };
+    });
+    const lineYs = (svg: string) => [...svg.matchAll(/<line x1="30" y1="(\d+)" x2="330" y2="\1"[^>]*stroke-dasharray/g)].map((m) => Number(m[1]));
+    expect(lineYs(toSvg(renderDiagram(repo, diagram).node))).toEqual([160, 300]);
+    const preview = renderDiagram(repo, diagram, { operandHeights: new Map([[view, [100, 100, 100]]]) });
+    expect(lineYs(toSvg(preview.node))).toEqual([200, 300]);
+  });
+});

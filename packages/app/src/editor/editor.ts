@@ -359,9 +359,8 @@ export class Editor {
     this.run("이동", (r) => {
       for (const e of messageEdges) diagrams.moveMessageTo(r, e, diagrams.messageY(r, e) + dy);
       const rest = views.filter((v) => !messageEdges.includes(v));
-      // Lifeline heads stay at the top of a sequence diagram.
-      const sequenceKind = kinds.diagramKind(r, diagram) === "sequence";
-      const moved = arrange.moveViews(r, rest, dx, sequenceKind ? 0 : dy);
+      // Lifeline heads stay at the top of a sequence diagram (arrange.movesSidewaysOnly).
+      const moved = arrange.moveViews(r, rest, dx, dy);
       diagrams.afterMove(r, diagram, moved);
     });
   }
@@ -378,6 +377,11 @@ export class Editor {
       arrange.resizeShape(r, view, box);
       if (diagram !== undefined) diagrams.afterMove(r, diagram, [view]);
     });
+  }
+
+  /** Heights of the operands of a combined fragment view, top to bottom. */
+  setOperandHeights(view: string, heights: readonly number[]): void {
+    this.run("조각 칸 크기 조절", (r) => arrange.setOperandHeights(r, view, heights));
   }
 
   setEdgePoints(edge: string, points: number[][]): void {
