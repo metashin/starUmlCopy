@@ -1,0 +1,43 @@
+/*
+ * Design tokens (docs/05_UIUX설계서.md, section 3.1).
+ * UI code uses only these variables, never raw colour values.
+ */
+:root,
+:root[data-theme="light"] {
+  --fm-surface-app: #f4f5f7;
+  --fm-surface-panel: #ffffff;
+  --fm-surface-canvas: #fcfcfd;
+  --fm-canvas-grid: #e6e8ec;
+  --fm-text-primary: #1d232b;
+  --fm-text-muted: #667080;
+  --fm-accent: #0f7b8a;
+  --fm-accent-soft: #ddf1f3;
+  --fm-shape-fill: #ffffff;
+  --fm-shape-line: #2e3742;
+  --fm-border: #dfe2e7;
+  --fm-status-error: #c93a3a;
+  --fm-status-warn: #b7791f;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --fm-surface-app: #17191d;
+  --fm-surface-panel: #202329;
+  --fm-surface-canvas: #1b1e23;
+  --fm-canvas-grid: #2a2e35;
+  --fm-text-primary: #e7e9ed;
+  --fm-text-muted: #9aa3af;
+  --fm-accent: #3fb6c4;
+  --fm-accent-soft: #173a40;
+  --fm-shape-fill: #262a31;
+  --fm-shape-line: #c9ced6;
+  --fm-border: #2f333a;
+  --fm-status-error: #f07171;
+  --fm-status-warn: #e0a43a;
+  color-scheme: dark;
+}
+
+:root {
+  --fm-radius: 6px;
+  --fm-font: system-ui, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans CJK KR", sans-serif;
+}

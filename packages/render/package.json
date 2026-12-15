@@ -1,0 +1,10 @@
+{
+  "name": "@freemodeler/render",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Turns diagram view models into SVG. Shared by the canvas and SVG/PNG/PDF export. No React, no Tauri.",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": { "@freemodeler/core": "0.1.0" }
+}

@@ -1,0 +1,51 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "FreeModeler",
+  "version": "0.1.0",
+  "identifier": "io.github.metashin.freemodeler",
+  "build": {
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../packages/app/dist",
+    "beforeDevCommand": "npm run dev -w @freemodeler/app",
+    "beforeBuildCommand": "npm run build -w @freemodeler/app"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "FreeModeler",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 900,
+        "minHeight": 600
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "deb",
+      "rpm",
+      "nsis",
+      "msi",
+      "app",
+      "dmg"
+    ],
+    "publisher": "FreeModeler contributors",
+    "copyright": "Copyright (c) 2026 FreeModeler contributors. MIT License.",
+    "license": "MIT",
+    "category": "DeveloperTool",
+    "shortDescription": "Independent UML modeling tool",
+    "longDescription": "FreeModeler is an independent desktop UML 2.5.1 modeling tool with 14 diagram types, its own .fmproj project format and .mdj import/export.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  }
+}

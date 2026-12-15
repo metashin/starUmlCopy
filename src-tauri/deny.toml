@@ -1,0 +1,34 @@
+# cargo-deny: only licenses allowed by docs/06_라이선스검토.md may ship.
+[licenses]
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "Unicode-3.0",
+  "Unicode-DFS-2016",
+  "CC0-1.0",
+  "0BSD",
+  "BSL-1.0",
+]
+confidence-threshold = 0.9
+
+# MPL-2.0 exceptions approved as decision D5 (2026-12-14), docs/06_라이선스검토.md section 2.4.
+# Conditions: never modify these crates; ship the MPL-2.0 notice and source location.
+# Any other MPL crate needs a new approval.
+exceptions = [
+  { name = "option-ext", allow = ["MPL-2.0"] },        # shipped (tauri -> dirs)
+  { name = "cssparser", allow = ["MPL-2.0"] },         # build-time only (tauri-codegen)
+  { name = "cssparser-macros", allow = ["MPL-2.0"] },  # build-time only
+  { name = "selectors", allow = ["MPL-2.0"] },         # build-time only
+  { name = "dtoa-short", allow = ["MPL-2.0"] },        # build-time only
+]
+
+[bans]
+multiple-versions = "allow"
+
+[advisories]
+ignore = []

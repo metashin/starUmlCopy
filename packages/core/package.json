@@ -1,0 +1,9 @@
+{
+  "name": "@freemodeler/core",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "UML model, command, serialization, validation and layout engines. Pure TypeScript: no DOM, no React, no Tauri.",
+  "exports": { ".": "./src/index.ts" }
+}
