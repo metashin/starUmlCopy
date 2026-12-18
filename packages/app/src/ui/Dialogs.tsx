@@ -7,6 +7,7 @@ import { pick, t } from "../editor/i18n.ts";
 import { comboOfEvent, formatCombo, parseCombo, sameCombo } from "../editor/shortcuts.ts";
 import type { ThemeSetting } from "../theme/theme.ts";
 import { Icon } from "./icons.tsx";
+import { APP_VERSION } from "../version.ts";
 
 export function Modal({ title, onClose, children, wide }: { title: string; onClose(): void; children: React.ReactNode; wide?: boolean }) {
   useEffect(() => {
@@ -289,7 +290,7 @@ export function AboutDialog({ onClose }: { onClose(): void }) {
       <div className="fm-about">
         <img src="/icon.svg" alt="" width={48} height={48} />
         <div>
-          <h3>FreeModeler 0.1.0</h3>
+          <h3>FreeModeler {APP_VERSION}</h3>
           <p>{pick("UML 2.5.1 모델링 도구 — MIT 라이선스", "UML 2.5.1 modeling tool — MIT License")}</p>
           <p className="fm-muted">
             {pick("프로젝트 형식", "Project format")} {PROJECT_FORMAT.extension} v{PROJECT_FORMAT.version}

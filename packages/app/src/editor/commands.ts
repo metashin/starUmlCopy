@@ -174,7 +174,7 @@ export const COMMANDS: Command[] = [
 
   // Help
   { id: "help.shortcuts", label: ["단축키 목록", "Keyboard Shortcuts"], menu: "help", run: (c) => c.ui.show("shortcuts") },
-  { id: "help.about", label: ["FreeModeler 정보·라이선스", "About FreeModeler / Licenses"], menu: "help", run: (c) => c.ui.show("about") },
+  { id: "help.about", label: ["FreeModeler 정보 (버전·라이선스)", "About FreeModeler"], menu: "help", run: (c) => c.ui.show("about") },
 ];
 
 function canHave(c: AppContext, role: string): boolean {
