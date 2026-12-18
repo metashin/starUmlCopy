@@ -1,0 +1,7 @@
+# Check out text files with LF on every OS. Tests compare .mdj fixtures with
+# exported text byte for byte, and Windows git would otherwise turn them into CRLF.
+* text=auto eol=lf
+
+*.png binary
+*.ico binary
+*.icns binary

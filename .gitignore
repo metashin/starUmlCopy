@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+build/
+dist/
+
+# 개인 작업 모델 파일
+CCTV_DRM/
+
+# Node / Tauri
+node_modules/
+packages/*/dist/
+src-tauri/target/
+src-tauri/gen/

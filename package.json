@@ -1,0 +1,32 @@
+{
+  "name": "freemodeler-workspace",
+  "private": true,
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "packages/core",
+    "packages/render",
+    "packages/app"
+  ],
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "web": "npm run dev -w @freemodeler/app",
+    "typecheck": "tsc -p packages/core && tsc -p packages/render && tsc -p packages/app",
+    "test": "vitest run",
+    "check:deps": "node scripts/check-deps.mjs",
+    "check:licenses": "node scripts/check-licenses.mjs",
+    "check": "npm run typecheck && npm run check:deps && npm test && npm run check:licenses",
+    "tauri": "tauri"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/node": "^24.19.5",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
