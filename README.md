@@ -16,13 +16,14 @@
 
 ## 설치
 
-설치 파일은 저장소에 없습니다(빌드 결과물). 먼저 아래 "개발"의 준비를 마친 뒤 `npm install && npx tauri build --bundles deb rpm`으로 만들면 `src-tauri/target/release/bundle/`에 생깁니다.
+[Releases](https://github.com/metashin/starUmlCopy/releases)에서 OS에 맞는 파일을 내려받습니다.
 
-| OS | 설치 (저장소 최상위에서 실행) |
-|---|---|
-| Ubuntu / Debian | `sudo apt install ./src-tauri/target/release/bundle/deb/FreeModeler_0.1.0_amd64.deb` |
-| Fedora / RHEL 계열 | `sudo dnf install ./src-tauri/target/release/bundle/rpm/FreeModeler-0.1.0-1.x86_64.rpm` |
-| Windows 10/11 | `FreeModeler_0.1.0_x64-setup.exe` 실행 (Windows PC에서 `npm run build` 또는 GitHub Actions의 Installers 워크플로로 생성) |
+| OS | 파일 | 설치 |
+|---|---|---|
+| Windows 10/11 | `FreeModeler_<버전>_x64-setup.exe` | 실행 (관리자 권한 불필요, 인터넷 없이 설치 가능) |
+| Linux, **인터넷이 안 되는 PC** | `FreeModeler_<버전>_amd64.AppImage` | `chmod +x FreeModeler_*.AppImage` 후 실행. 필요한 라이브러리가 모두 들어 있어 설치할 것이 없음 |
+| Ubuntu / Debian (인터넷 연결) | `FreeModeler_<버전>_amd64.deb` | `sudo apt install ./FreeModeler_<버전>_amd64.deb` (WebKitGTK를 함께 내려받음) |
+| Fedora / RHEL 계열 (인터넷 연결) | `FreeModeler-<버전>-1.x86_64.rpm` | `sudo dnf install ./FreeModeler-<버전>-1.x86_64.rpm` |
 
 배포 대상은 **Linux와 Windows**입니다(macOS·iOS는 배포하지 않음). 새 버전 업그레이드(기존 설치 위치·설정 유지), 버전 올리는 곳, Windows 빌드 방법은 [docs/12_빌드배포가이드.md](docs/12_빌드배포가이드.md)를 보세요.
 
@@ -46,7 +47,7 @@ npm install            # 의존성 설치
 npm run dev            # 데스크톱 앱 실행 (Vite 개발 서버 + Tauri 창)
 npm run web            # 브라우저로만 화면 확인 (http://localhost:1420)
 npm run check          # 타입 검사 + 모듈 의존 방향 검사 + 테스트 + npm 라이선스 검사
-npm run build          # 설치본 만들기 (Linux: deb/rpm, Windows: nsis/msi)
+npm run build          # 설치본 만들기 (Linux: deb/rpm/AppImage, Windows: nsis/msi)
 cargo deny --manifest-path src-tauri/Cargo.toml check licenses   # Rust 크레이트 라이선스 검사
 cargo test --manifest-path src-tauri/Cargo.toml                  # Rust 셸 테스트
 ```

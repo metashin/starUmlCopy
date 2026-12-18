@@ -53,7 +53,7 @@ StarUML 수준의 기능과 편의성을 목표로 하지만, 소스코드·데�
 | D3 | GitHub 저장소 이름 `starUmlCopy` → `freemodeler`. 코드·README의 StarUML 언급 정리 | 언급 정리 완료. 저장소 이름은 GitHub 웹에서 변경 대기 | 10 |
 | D4 | 제품명 FreeModeler 유지 | 결정. 외부 배포 전 상표 검색 권장 | 10 |
 | D5 | Tauri·Vite가 의존하는 MPL-2.0 구성 요소 예외 승인 (실행 파일 포함 1개 option-ext, 빌드 전용 5개) | 승인 (2026-12-14). 이름 지정 예외로 적용 | 06 (2.4절) |
-| D6 | 배포 대상은 **Linux(deb/rpm)와 Windows(setup.exe/MSI)**. macOS·iOS는 배포하지 않음 (bundle 대상에서 app/dmg 제외) | 결정 (2026-12-18) | 12 |
+| D6 | 배포 대상은 **Linux(deb/rpm/AppImage)와 Windows(setup.exe/MSI)**. AppImage는 인터넷이 안 되는 PC용. macOS·iOS는 배포하지 않음 (bundle 대상에서 app/dmg 제외) | 결정 (2026-12-18) | 12 |
 
 ## 진행에 필요한 것
 

@@ -1,6 +1,6 @@
 name: Installers
 
-# Builds the distributable installers (Linux deb/rpm, Windows setup.exe/MSI).
+# Builds the distributable installers (Linux deb/rpm/AppImage, Windows setup.exe/MSI).
 # Run it by hand from the Actions tab, or push a version tag such as v0.2.0.
 # macOS and iOS are not distribution targets.
 
@@ -17,7 +17,7 @@ jobs:
       matrix:
         include:
           - os: ubuntu-22.04
-            bundles: deb rpm
+            bundles: deb rpm appimage
           - os: windows-latest
             bundles: nsis msi
     runs-on: ${{ matrix.os }}
@@ -39,7 +39,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev xdg-utils
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -57,6 +57,7 @@ jobs:
           path: |
             src-tauri/target/release/bundle/deb/*.deb
             src-tauri/target/release/bundle/rpm/*.rpm
+            src-tauri/target/release/bundle/appimage/*.AppImage
             src-tauri/target/release/bundle/nsis/*-setup.exe
             src-tauri/target/release/bundle/msi/*.msi
           if-no-files-found: error
