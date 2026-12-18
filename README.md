@@ -22,7 +22,9 @@
 |---|---|
 | Ubuntu / Debian | `sudo apt install ./src-tauri/target/release/bundle/deb/FreeModeler_0.1.0_amd64.deb` |
 | Fedora / RHEL 계열 | `sudo dnf install ./src-tauri/target/release/bundle/rpm/FreeModeler-0.1.0-1.x86_64.rpm` |
-| Windows, macOS | 아직 없음 (해당 OS에서 `npm run build`, 배포용은 CI 빌드와 코드 서명 필요) |
+| Windows 10/11 | `FreeModeler_0.1.0_x64-setup.exe` 실행 (Windows PC에서 `npm run build` 또는 GitHub Actions의 Installers 워크플로로 생성) |
+
+배포 대상은 **Linux와 Windows**입니다(macOS·iOS는 배포하지 않음). 새 버전 업그레이드(기존 설치 위치·설정 유지), 버전 올리는 곳, Windows 빌드 방법은 [docs/12_빌드배포가이드.md](docs/12_빌드배포가이드.md)를 보세요.
 
 ## 사용법
 
@@ -44,7 +46,7 @@ npm install            # 의존성 설치
 npm run dev            # 데스크톱 앱 실행 (Vite 개발 서버 + Tauri 창)
 npm run web            # 브라우저로만 화면 확인 (http://localhost:1420)
 npm run check          # 타입 검사 + 모듈 의존 방향 검사 + 테스트 + npm 라이선스 검사
-npm run build          # 설치본 만들기 (Linux: deb/rpm, Windows: nsis/msi, macOS: app/dmg)
+npm run build          # 설치본 만들기 (Linux: deb/rpm, Windows: nsis/msi)
 cargo deny --manifest-path src-tauri/Cargo.toml check licenses   # Rust 크레이트 라이선스 검사
 cargo test --manifest-path src-tauri/Cargo.toml                  # Rust 셸 테스트
 ```
@@ -79,7 +81,7 @@ docs              요구사항·설계·계획·현황·시험·점검표·매�
 - [ ] 다른 도구에서 FreeModeler가 저장한 `.mdj`가 제대로 열리는지 확인, 클래스·시퀀스 외 다이어그램의 `.mdj` 내보내기
 - [ ] 시퀀스 게이트·found/lost 메시지, 타이밍 값 타임라인, 프로파일 태그 정의, 연관 클래스
 - [ ] 시스템 클립보드에 이미지 함께 넣기
-- [ ] Windows·macOS 설치본(CI), 코드 서명, 설치본에 라이선스 폴더 포함
+- [ ] Windows 설치본 첫 빌드(Installers 워크플로)와 설치·업그레이드 시험, 코드 서명, 설치본에 라이선스 폴더 포함
 - [ ] 화면 시험(E2E)을 CI에서 실행
 
 ## Python 프로토타입 (이전 구현)
